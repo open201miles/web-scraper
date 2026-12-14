@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security Contact Fallback (2026-12-14)
+- **Undeliverable contact addresses removed:** `SECURITY.md` (EN/DE), `README.md` and `README_de.md` no longer name the retired security and maintainer mailboxes, which do not deliver. Private vulnerability reporting is not enabled for this repository, so `SECURITY.md` adds a detail-free "Security contact request" issue as fallback. There is no monitored security mailbox.
+- **Best-effort response targets:** The 48-hour / 5-business-day times are described as best-effort targets, not a contractual SLA. Badges are unchanged. `test_security_policy_slas_and_contacts` now requires the fallback and forbids the dead addresses (no new test, so the documented test count stays unchanged); older changelog entries stay historical.
+
 ### Added
 - Pfad B Discoverability & Architecture: Implemented 18-point bilingual quick navigation architecture (`<a id="sec-01"></a>` through `<a id="sec-18"></a>`) with reciprocal section parity across `README.md` and `README_de.md`.
 - Dual Mermaid diagram specifications: Added End-to-End Request & Content Lifecycle sequence diagram (`sequenceDiagram` with `autonumber` and zero unquoted statement terminators) alongside the Architecture & Security Gate Topology flowchart (`flowchart TD`).

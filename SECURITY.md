@@ -35,15 +35,15 @@
 
 If you discover a security vulnerability or bypass in `web-scraper`, please report it privately:
 
-1. **GitHub Security Advisory (Preferred):** Open a private report at [open201miles/web-scraper Security Advisories](https://github.com/open201miles/web-scraper/security/advisories).
-2. **Email Contacts:** Send vulnerability details to `security@open-bricks.org` and `security@ellmos.ai` (CC: `lukas@open-bricks.org`, `support@lukasgeiger.com`).
+1. **GitHub Security Advisory (Preferred):** Open a private report at [open201miles/web-scraper Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new).
+2. **Fallback if the advisory link shows no reporting form** (private reporting is not enabled for this repository): open a [detail-free security contact request](https://github.com/open201miles/web-scraper/issues/new?title=Security%20contact%20request) that contains only the words "Security contact request" - no vulnerability details, logs, paths or data. A maintainer will then arrange a private channel. There is currently no monitored security mailbox; please do not report by e-mail.
 
-**Service Level Agreement (SLA):**
+**Response targets (best effort, not a contractual SLA):**
 - **Acknowledgment:** Within 48 hours.
 - **Triage & Status Assessment:** Within 5 business days.
 - **Remediation & Release Coordination:** Delivered rapidly with verified automated test suites.
 
-Please do not disclose potential vulnerabilities publicly in issues or pull requests.
+Please do not disclose vulnerability details publicly in issues or pull requests.
 
 ---
 
@@ -73,10 +73,10 @@ Please do not disclose potential vulnerabilities publicly in issues or pull requ
 
 Wenn Sie eine Sicherheitslücke oder Schwachstelle in `web-scraper` entdecken, melden Sie diese bitte vertraulich:
 
-1. **GitHub Security Advisory (Bevorzugt):** Erstellen Sie einen privaten Bericht unter [open201miles/web-scraper Security Advisories](https://github.com/open201miles/web-scraper/security/advisories).
-2. **E-Mail-Kontakte:** Senden Sie die Details an `security@open-bricks.org` und `security@ellmos.ai` (CC: `lukas@open-bricks.org`, `support@lukasgeiger.com`).
+1. **GitHub Security Advisory (Bevorzugt):** Erstellen Sie einen privaten Bericht unter [open201miles/web-scraper Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new).
+2. **Ausweichweg, falls der Link kein Meldeformular zeigt** (private Meldungen sind für dieses Repository nicht aktiviert): eine [detailfreie Sicherheitskontakt-Anfrage](https://github.com/open201miles/web-scraper/issues/new?title=Security%20contact%20request) eröffnen, die nur die Worte „Security contact request“ enthält - keine Schwachstellendetails, Logs, Pfade oder Daten. Ein Maintainer vereinbart dann einen vertraulichen Kanal. Derzeit gibt es kein überwachtes Postfach für Sicherheitsmeldungen; bitte nicht per E-Mail melden.
 
-**Service Level Agreement (SLA):**
+**Reaktionsziele (Best Effort, keine vertragliche SLA):**
 - **Eingangsbestätigung:** Innerhalb von 48 Stunden.
 - **Ersteinschätzung & Triage:** Innerhalb von 5 Werktagen.
 - **Behebung & Release:** Schnellstmöglich nach Verifikation durch automatisierte Testläufe.

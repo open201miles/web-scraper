@@ -389,7 +389,7 @@ Beiträge sind herzlich willkommen! Bitte beachten Sie:
 ## 18. Sicherheitsrichtlinie, Gesetzlicher Hinweis (§ 521 BGB) & 48h-SLA
 
 ### Sicherheitsmeldungen
-Sicherheitslücken bitte vertraulich über [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories) oder per E-Mail an `security@open-bricks.org` und `security@ellmos.ai` melden.
+Sicherheitslücken bitte vertraulich über [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new) melden; solange private Meldungen nicht aktiviert sind, gilt die detailfreie Kontaktanfrage aus [SECURITY.md](SECURITY.md). Es gibt kein überwachtes Sicherheitspostfach.
 - **Reaktions-SLA:** Eingangsbestätigung innerhalb von 48 Stunden.
 - **Triage & Ersteinschätzung:** Innerhalb von 5 Werktagen.
 

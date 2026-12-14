@@ -389,7 +389,7 @@ Contributions are welcome! Please ensure:
 ## 18. Security Policy, Statutory Notice (§ 521 BGB) & 48h SLA
 
 ### Security Reporting
-Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories) or via email to `security@open-bricks.org` and `security@ellmos.ai`.
+Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new); while private reporting is not enabled, use the detail-free contact request described in [SECURITY.md](SECURITY.md). There is no monitored security mailbox.
 - **Initial Response SLA:** Within 48 hours.
 - **Triage & Assessment:** Within 5 business days.
 

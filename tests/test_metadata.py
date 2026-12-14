@@ -134,8 +134,14 @@ def test_security_policy_slas_and_contacts():
 
     assert "48 hours" in content or "48 Stunden" in content
     assert "5 business days" in content or "5 Werktagen" in content
-    assert "security@open-bricks.org" in content
-    assert "security@ellmos.ai" in content
+    # PVR is disabled for this repository and the old mailboxes do not deliver (2026-12-14):
+    # advisory link plus detail-free issue fallback, no dead address in any contact document.
+    assert content.count("https://github.com/open201miles/web-scraper/security/advisories/new") == 2
+    assert content.count("issues/new?title=Security%20contact%20request") == 2
+    for rel in ("SECURITY.md", "README.md", "README_de.md"):
+        text = (ROOT_DIR / rel).read_text(encoding="utf-8")
+        for domain in ("@ellmos.ai", "@open-bricks.org", "@lukasgeiger.com"):
+            assert domain not in text, f"Undeliverable {domain} contact in {rel}"
     assert "0.1.x" in content
     assert "SSRF" in content
     assert "§ 521 BGB" in content

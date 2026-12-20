@@ -1,0 +1,16 @@
+include LICENSE
+include NOTICE
+include THIRD_PARTY_LICENSES.md
+include SECURITY.md
+include README.md
+include README_de.md
+include SKILL.md
+include llms.txt
+include ellmos-module.v2.json
+include conftest.py
+include web_scraper/py.typed
+recursive-include tests *.py
+prune .pytest_cache
+prune .pytest_temp
+prune .ruff_cache
+global-exclude *.py[cod] __pycache__ MARKETING-LOG.txt TO-DECIDE-USER* *.db *.sqlite* *.bachdb*

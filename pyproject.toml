@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -49,31 +49,32 @@ classifiers = [
     "Operating System :: MacOS",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 
 # Kern arbeitet mit der Standardbibliothek (urllib + html.parser/regex).
 dependencies = []
 
 [project.optional-dependencies]
-http = ["requests>=2.28"]
-parse = ["beautifulsoup4>=4.11"]
-extract = ["trafilatura>=1.6", "beautifulsoup4>=4.11"]
-screenshot = ["selenium>=4.10"]
+http = ["requests>=2.33.0"]
+parse = ["beautifulsoup4>=4.12.0"]
+extract = ["trafilatura>=1.8.0", "beautifulsoup4>=4.12.0"]
+screenshot = ["selenium>=4.14.0"]
 all = [
-    "requests>=2.28",
-    "beautifulsoup4>=4.11",
-    "trafilatura>=1.6",
-    "selenium>=4.10",
+    "requests>=2.33.0",
+    "beautifulsoup4>=4.12.0",
+    "trafilatura>=1.8.0",
+    "selenium>=4.14.0",
 ]
 dev = [
     "tomli>=2.0; python_version < '3.11'",
     "pytest>=7.0",
-    "ruff",
+    "ruff>=0.4.0",
 ]
 test = [
     "tomli>=2.0; python_version < '3.11'",
     "pytest>=7.0",
-    "ruff",
+    "ruff>=0.4.0",
 ]
 
 [project.urls]
@@ -85,7 +86,7 @@ Changelog = "https://github.com/open201miles/web-scraper/blob/main/CHANGELOG.md"
 Security = "https://github.com/open201miles/web-scraper/blob/main/SECURITY.md"
 Notice = "https://github.com/open201miles/web-scraper/blob/main/NOTICE"
 "Third-Party Licenses" = "https://github.com/open201miles/web-scraper/blob/main/THIRD_PARTY_LICENSES.md"
-"Marketing Log" = "https://github.com/open201miles/web-scraper/blob/main/MARKETING-LOG.txt"
+"Skill Specification" = "https://github.com/open201miles/web-scraper/blob/main/SKILL.md"
 "LLM Ready" = "https://github.com/open201miles/web-scraper/blob/main/llms.txt"
 "Parent Organization" = "https://github.com/ellmos-ai"
 "Umbrella Ecosystem" = "https://github.com/open-bricks"
@@ -97,11 +98,15 @@ web-scraper = "web_scraper.core:main"
 where = ["."]
 include = ["web_scraper*"]
 
+[tool.setuptools.package-data]
+web_scraper = ["py.typed"]
+
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra -v --basetemp=.pytest_temp"
+addopts = "-ra -v --strict-markers --strict-config"
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", ".pytest_temp", ".pytest_tmp", ".git", "*.egg-info"]
 
 [tool.ruff]
 target-version = "py310"

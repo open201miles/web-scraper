@@ -13,7 +13,7 @@
 [![Level 1 SBOM](https://img.shields.io/badge/SBOM-Level%201%20Certified-success.svg)](THIRD_PARTY_LICENSES.md)
 [![Execution: RunAsInvoker](https://img.shields.io/badge/Execution-RunAsInvoker-green.svg)](#sec-13)
 [![Zero-Egress: Safe](https://img.shields.io/badge/Egress-Zero--Egress%20Local-success.svg)](#sec-11)
-[![Pytest Passed](https://img.shields.io/badge/tests-31%20passed-brightgreen.svg)](tests/)
+[![Pytest Passed](https://img.shields.io/badge/tests-128%20passed-brightgreen.svg)](tests/)
 [![Security SLA](https://img.shields.io/badge/security--SLA-48h-blue.svg)](SECURITY.md)
 [![SSRF Guard](https://img.shields.io/badge/security-SSRF%20protected-green.svg)](#sec-11)
 
@@ -55,7 +55,7 @@ response headers, extract clean main content as Markdown, and take screenshots.
 `web-scraper` provides a fast, dependable, zero-dependency foundation for web content extraction. Designed specifically to eliminate the operational complexity and attack surface of heavyweight headless browser containers, it gives Python applications and autonomous agents an instant, secure way to consume remote web documents.
 
 > [!NOTE]
-> **AI / Agent Integration Note**: `web-scraper` is engineered for autonomous agent pipelines. It safely handles untrusted URLs by enforcing pre-flight and hop-by-hop SSRF protection against internal subnets, capping downloads at 5 MB by default. See [`llms.txt`](llms.txt) for LLM/agent integration specs.
+> **AI / Agent Integration Note**: `web-scraper` is engineered for autonomous agent pipelines. It safely handles untrusted URLs by enforcing pre-flight and hop-by-hop SSRF protection against internal subnets, capping downloads at 5 MB by default. See [`SKILL.md`](SKILL.md) and [`llms.txt`](llms.txt) for LLM/agent integration specs.
 
 ---
 
@@ -287,7 +287,7 @@ result = extract("https://example.com")
 print(result["content"])  # Clean Markdown text
 ```
 
-All functions return a standardized Python dictionary with keys such as `url`, `status`, `content`, `method`, or `error`.
+All functions return a standardized Python dictionary with keys such as `url`, `status`, `content`, or `method` (raising `BlockedTargetError` or `FetchError` on security/network failures).
 
 ---
 
@@ -297,17 +297,18 @@ All functions return a standardized Python dictionary with keys such as `url`, `
 For autonomous agent pipelines requiring prompt context injection:
 
 ```python
-from web_scraper import extract
+from web_scraper import BlockedTargetError, FetchError, extract
 
 def fetch_page_context(url: str) -> str:
     """Fetch cleaned Markdown text for LLM context, protected against SSRF."""
-    result = extract(url)
-    if result.get("error"):
-        raise RuntimeError(f"Scraping failed: {result['error']}")
+    try:
+        result = extract(url)
+    except (BlockedTargetError, FetchError) as exc:
+        raise RuntimeError(f"Scraping failed: {exc}") from exc
     return result["content"]
 ```
 
-See [`llms.txt`](llms.txt) for machine-readable context and architectural specifications.
+See [`SKILL.md`](SKILL.md) and [`llms.txt`](llms.txt) for machine-readable context, CLI exit codes, and architectural specifications.
 
 ---
 
@@ -389,9 +390,10 @@ Contributions are welcome! Please ensure:
 ## 18. Security Policy, Statutory Notice (§ 521 BGB) & 48h SLA
 
 ### Security Reporting
-Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new); while private reporting is not enabled, use the detail-free contact request described in [SECURITY.md](SECURITY.md). There is no monitored security mailbox.
-- **Initial Response SLA:** Within 48 hours.
+Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new) (Private Vulnerability Reporting enabled); if the advisory form is unavailable, use the detail-free contact request described in [SECURITY.md](SECURITY.md). There is no monitored security mailbox.
+- **Initial Response Target:** Within 48 hours.
 - **Triage & Assessment:** Within 5 business days.
+- **Remediation Target:** Within 30 calendar days for confirmed vulnerabilities.
 
 ### Gesetzlicher Hinweis / Statutory Legal Notice (§ 521 BGB)
 Die Bereitstellung dieser Open-Source-Software erfolgt unentgeltlich. Die Haftung ist nach deutschem Recht gemäß § 521 BGB (Schenkungs- und Gefälligkeitsrecht) auf Vorsatz und grobe Fahrlässigkeit beschränkt.

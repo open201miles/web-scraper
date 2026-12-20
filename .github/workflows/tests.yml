@@ -7,17 +7,34 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.12"
 
     steps:
       - name: Checkout repository
@@ -29,32 +46,54 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,test]" build
 
       - name: Code style check (ruff)
+        shell: bash
         run: |
-          ruff check .
+          ruff check --no-cache .
 
       - name: Python bytecode compilation check
+        shell: bash
         run: |
           python -m compileall -q .
 
-      - name: Build package artifacts (sdist & wheel)
+      - name: Build & verify package artifacts (sdist & wheel)
+        shell: bash
         run: |
           python -m build --sdist --wheel --outdir dist
+          python - <<'PY'
+          import glob, tarfile, zipfile
+          wheels = glob.glob("dist/*.whl")
+          sdists = glob.glob("dist/*.tar.gz")
+          assert len(wheels) == 1 and len(sdists) == 1
+          with zipfile.ZipFile(wheels[0]) as zf:
+              wnames = set(zf.namelist())
+          assert "web_scraper/py.typed" in wnames, wnames
+          assert any(n.endswith("/LICENSE") or n.endswith("/licenses/LICENSE") for n in wnames), wnames
+          assert not any("MARKETING-LOG" in n for n in wnames), wnames
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              snames = set(tf.getnames())
+          assert not any("MARKETING-LOG" in n for n in snames), snames
+          PY
 
       - name: Install built distribution
+        shell: bash
         run: |
           python -m pip install dist/*.whl
+          python -m pip check
 
       - name: CLI preflight check
+        shell: bash
         run: |
           web-scraper --help
           python -m web_scraper --help
           python -c "import web_scraper; print('web_scraper version:', web_scraper.__version__)"
 
       - name: Run unit & contract tests
+        shell: bash
         run: |
-          python -m pytest -ra -v
+          python -m pytest -p no:cacheprovider -W error -ra -v

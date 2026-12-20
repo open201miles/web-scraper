@@ -15,7 +15,7 @@ Operationen:
     screenshot  Screenshot rendern (braucht selenium-Extra)
 
 Design:
-    - Der Kern laeuft mit der Standardbibliothek (urllib + html.parser/regex).
+    - Der Kern läuft mit der Standardbibliothek (urllib + html.parser/regex).
     - Optionale Extras verbessern das Ergebnis, wenn installiert:
         requests       -> robusterer HTTP-Client (Redirects, SSL-Fallback)
         beautifulsoup4 -> sauberes Link-/Form-/Text-Parsing
@@ -23,23 +23,29 @@ Design:
         selenium       -> Screenshots
     - SSRF-Schutz: interne/private Zieladressen sind per Default blockiert.
 
-Rueckgabe je Operation ist ein dict (programmatisch nutzbar). Die CLI
+Rückgabe je Operation ist ein dict (programmatisch nutzbar). Die CLI
 formatiert es lesbar; ``--json`` gibt das rohe dict aus.
 """
 from __future__ import annotations
 
 import argparse
+import codecs
+import hashlib
 import http.client
 import ipaddress
 import json
+import math
 import os
+import pathlib
 import re
 import socket
 import ssl
+import stat
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
@@ -85,37 +91,173 @@ class Response:
 
 METADATA_HOSTS = frozenset({
     "metadata.google.internal",
+    "metadata.azure.internal",
     "metadata",
     "instance-data",
+    "instance-data.ec2.internal",
 })
 LOCALHOST_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
 
+_CGNAT_NET = ipaddress.IPv4Network("100.64.0.0/10")
+_SIXTOFOUR_RELAY_NET = ipaddress.IPv4Network("192.88.99.0/24")
+_NAT64_WKP_NET = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_NET = ipaddress.IPv6Network("64:ff9b:1::/48")
+_ORCHIDV2_NET = ipaddress.IPv6Network("2001:20::/28")
+
+_ASCII_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_IDNA_DOT_SEPARATORS = ("\u3002", "\uff0e", "\uff61")
+
 
 # ---------------------------------------------------------------------------
-# SSRF-Schutz & DNS-Pinning
+# SSRF-Schutz, IDNA-Kanonisierung, IPv6-Tunnel-Entpackung & DNS-Pinning
 # ---------------------------------------------------------------------------
 
-def _address_block_reason(raw_ip: str) -> Optional[str]:
-    """Grund nennen, warum eine Adresse unzulässig ist (oder None, wenn öffentlich)."""
-    try:
-        address = ipaddress.ip_address(raw_ip.strip("[]"))
-    except ValueError:
-        return f"'{raw_ip}' ist keine parsbare IP-Adresse"
-
-    mapped = getattr(address, "ipv4_mapped", None)
-    if mapped is not None:
-        address = mapped
-
+def _direct_ip_block_label(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> Optional[str]:
+    """Prüft ein einzelnes IPv4/IPv6-Objekt auf nicht-öffentliche Adressbereiche."""
     for predicate, label in (
         (address.is_loopback, "loopback"),
         (address.is_link_local, "link-local"),
+        (getattr(address, "is_site_local", False), "site-local"),
         (address.is_unspecified, "unspecified"),
         (address.is_multicast, "multicast"),
-        (address.is_reserved, "reserved"),
+        (isinstance(address, ipaddress.IPv4Address) and address in _CGNAT_NET, "shared/CGNAT"),
+        (isinstance(address, ipaddress.IPv4Address) and address in _SIXTOFOUR_RELAY_NET, "reserved"),
+        (isinstance(address, ipaddress.IPv6Address) and address in _ORCHIDV2_NET, "reserved"),
         (address.is_private, "private"),
+        (address.is_reserved, "reserved"),
+        (not address.is_global, "non-global"),
     ):
         if predicate:
-            return f"{address} ist eine {label}-Adresse"
+            return label
+    return None
+
+
+def _embedded_ipv4_addresses(address: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """Extrahiert eingebettete IPv4-Ziele aus IPv6-Übergangs- und NAT64-Mechanismen."""
+    embedded: list[ipaddress.IPv4Address] = []
+    if address.ipv4_mapped is not None:
+        embedded.append(address.ipv4_mapped)
+    if address.sixtofour is not None:
+        embedded.append(address.sixtofour)
+    if address.teredo is not None:
+        server_v4, client_v4 = address.teredo
+        embedded.append(server_v4)
+        embedded.append(client_v4)
+    addr_int = int(address)
+    # RFC 6052 Well-Known NAT64 (64:ff9b::/96) & RFC 8215 Local-Use NAT64 (64:ff9b:1::/48)
+    if address in _NAT64_WKP_NET or address in _NAT64_LOCAL_NET:
+        embedded.append(ipaddress.IPv4Address(addr_int & 0xFFFFFFFF))
+    # Veraltete IPv4-kompatible IPv6-Adressen (::w.x.y.z, ohne :: und ::1)
+    if addr_int > 1 and (addr_int >> 32) == 0:
+        embedded.append(ipaddress.IPv4Address(addr_int & 0xFFFFFFFF))
+    # RFC 5214 ISATAP (Interface-ID ::0:5efe:w.x.y.z bzw. ::200:5efe:w.x.y.z)
+    if ((addr_int >> 32) & 0xFDFFFFFF) == 0x00005EFE:
+        embedded.append(ipaddress.IPv4Address(addr_int & 0xFFFFFFFF))
+    return embedded
+
+
+def _strip_ip_brackets(raw_ip: str) -> str:
+    cleaned = raw_ip.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        return cleaned[1:-1]
+    return cleaned
+
+
+def _canonicalize_hostname(raw_host: str, *, allow_private: bool = False) -> tuple[str, Optional[str]]:
+    """Kanonisiert einen URL-Host zu (ascii_host, ip_literal_or_None) oder wirft BlockedTargetError."""
+    if not raw_host:
+        raise BlockedTargetError("Kein Host in URL")
+    if "%" in raw_host and not allow_private:
+        raise BlockedTargetError(f"IPv6-Zone-ID im Host blockiert: {raw_host}")
+
+    literal_candidate = _strip_ip_brackets(raw_host)
+    if "%" not in literal_candidate:
+        try:
+            parsed_ip = ipaddress.ip_address(literal_candidate)
+        except ValueError:
+            pass
+        else:
+            return str(parsed_ip), str(parsed_ip)
+    elif allow_private:
+        # Scoped IPv6 nur bei explizitem allow_private=True zulassen
+        addr_part = literal_candidate.split("%", 1)[0]
+        try:
+            ipaddress.IPv6Address(addr_part)
+        except ValueError:
+            pass
+        else:
+            return literal_candidate, literal_candidate
+
+    normalized = raw_host
+    for sep in _IDNA_DOT_SEPARATORS:
+        normalized = normalized.replace(sep, ".")
+    normalized = normalized.rstrip(".")
+    if not normalized or normalized.startswith(".") or ".." in normalized:
+        raise BlockedTargetError(f"Ungültiger Hostname in URL: {raw_host!r}")
+
+    # Unicode-Kompatibilitätsformen (z. B. ⓛⓞⓒⓐⓛⓗⓞⓢⓣ) via NFKC + IDNA auf ASCII-Punycode falten
+    nfkc_host = unicodedata.normalize("NFKC", normalized).lower()
+    for sep in _IDNA_DOT_SEPARATORS:
+        nfkc_host = nfkc_host.replace(sep, ".")
+    nfkc_host = nfkc_host.rstrip(".")
+    if not nfkc_host or nfkc_host.startswith(".") or ".." in nfkc_host:
+        raise BlockedTargetError(f"Ungültiger Hostname in URL: {raw_host!r}")
+
+    try:
+        ascii_host = nfkc_host.encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError as exc:
+        raise BlockedTargetError(f"Ungültiger IDN-Hostname in URL ({raw_host!r}): {exc}") from exc
+
+    if not ascii_host or len(ascii_host) > 253:
+        raise BlockedTargetError(f"Ungültige Hostnamen-Länge: {raw_host!r}")
+
+    labels = ascii_host.split(".")
+    if any(not _ASCII_DNS_LABEL_RE.fullmatch(lbl) for lbl in labels):
+        raise BlockedTargetError(f"Unzulässige Zeichen im Hostnamen: {raw_host!r}")
+
+    # Falls NFKC-Faltung ein IP-Literal hervorgebracht hat (z. B. １２７.０.０.１)
+    try:
+        parsed_folded_ip = ipaddress.ip_address(ascii_host)
+    except ValueError:
+        return ascii_host, None
+    return str(parsed_folded_ip), str(parsed_folded_ip)
+
+
+def _encode_request_target(path: str, query: str) -> str:
+    """Kodiert Nicht-ASCII-Zeichen (IRIs) RFC-3986/3987-konform für http.client."""
+    raw_path = path or "/"
+    safe_path = quote(raw_path, safe="/:@!$&'()*+,;=-._~%")
+    if not query:
+        return safe_path
+    safe_query = quote(query, safe="/?:@!$&'()*+,;=-._~%=")
+    return f"{safe_path}?{safe_query}"
+
+
+def _address_block_reason(raw_ip: str) -> Optional[str]:
+    """Grund nennen, warum eine Adresse unzulässig ist (oder None, wenn öffentlich)."""
+    if not isinstance(raw_ip, str) or not raw_ip.strip():
+        return f"'{raw_ip}' ist keine parsbare IP-Adresse"
+    cleaned = _strip_ip_brackets(raw_ip)
+    if "%" in cleaned:
+        return f"'{raw_ip}' enthält eine lokale IPv6-Zone-ID"
+    try:
+        address = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return f"'{raw_ip}' ist keine parsbare IP-Adresse"
+
+    if isinstance(address, ipaddress.IPv6Address):
+        if getattr(address, "scope_id", None):
+            return f"{address} ist eine scoped-IPv6-Adresse"
+        for v4 in _embedded_ipv4_addresses(address):
+            v4_label = _direct_ip_block_label(v4)
+            if v4_label is not None:
+                return f"{v4} ist eine {v4_label}-Adresse"
+        if address in _NAT64_LOCAL_NET or address in _NAT64_WKP_NET:
+            return f"{address} ist eine private/NAT64-Adresse"
+
+    label = _direct_ip_block_label(address)
+    if label is not None:
+        return f"{address} ist eine {label}-Adresse"
     return None
 
 
@@ -134,8 +276,8 @@ def _resolve_ips(host: str) -> list[str]:
 
 def _same_address(left: str, right: str) -> bool:
     try:
-        addr_left = ipaddress.ip_address(left.strip("[]"))
-        addr_right = ipaddress.ip_address(right.strip("[]"))
+        addr_left = ipaddress.ip_address(_strip_ip_brackets(left))
+        addr_right = ipaddress.ip_address(_strip_ip_brackets(right))
         mapped_l = getattr(addr_left, "ipv4_mapped", None)
         if mapped_l is not None:
             addr_left = mapped_l
@@ -147,19 +289,112 @@ def _same_address(left: str, right: str) -> bool:
         return False
 
 
+def _resolve_safe_charset(raw_charset: Optional[str]) -> str:
+    """Validiert den HTTP-Charset-Namen gegen die Codec-Registry (Fallback UTF-8)."""
+    if not raw_charset:
+        return "utf-8"
+    candidate = raw_charset.strip().strip("\"'")
+    if not candidate:
+        return "utf-8"
+    try:
+        codecs.lookup(candidate)
+        return candidate
+    except LookupError:
+        return "utf-8"
+
+
+def _is_reparse_or_symlink(path: pathlib.Path) -> bool:
+    """Erkennt POSIX/Windows-Symlinks sowie Windows-NTFS-Junctions/Reparse-Points."""
+    if os.path.islink(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(file_attrs & reparse_flag)
+
+
+def _validate_output_file_path(raw_path: str) -> str:
+    """Prüft einen Screenshot-Zielpfad fail-closed gegen NUL-Bytes, Verzeichnisse, FIFOs und Symlinks."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("out_path darf nicht leer sein")
+    if "\x00" in raw_path:
+        raise ValueError("out_path darf kein NUL-Byte enthalten")
+
+    expanded = pathlib.Path(os.path.expanduser(raw_path))
+    target = expanded if expanded.is_absolute() else (pathlib.Path.cwd() / expanded)
+
+    probe = target
+    chain: list[pathlib.Path] = []
+    while True:
+        chain.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    for component in reversed(chain):
+        if os.path.lexists(component) and _is_reparse_or_symlink(component):
+            raise ValueError(f"Symlink oder NTFS-Junction im Ausgabepfad verboten: {component}")
+
+    if target.exists():
+        if target.is_dir():
+            raise ValueError(f"out_path zeigt auf ein Verzeichnis statt eine Datei: {target}")
+        if not target.is_file():
+            raise ValueError(f"out_path zeigt auf keine reguläre Datei: {target}")
+    parent = target.parent
+    if not parent.exists() or not parent.is_dir():
+        raise ValueError(f"Zielverzeichnis existiert nicht: {parent}")
+    return str(target)
+
+
+def _prepare_default_screenshot_dir(base_raw: str) -> pathlib.Path:
+    """Erzeugt das Standard-Screenshot-Verzeichnis (~/.web-scraper) ohne Symlink-Traverse mit 0o700."""
+    if not isinstance(base_raw, str) or not base_raw.strip() or "\x00" in base_raw:
+        raise ValueError("Ungültiges WEB_SCRAPER_HOME-Verzeichnis")
+    expanded = pathlib.Path(os.path.expanduser(base_raw))
+    base = expanded if expanded.is_absolute() else (pathlib.Path.cwd() / expanded)
+
+    probe = base
+    chain: list[pathlib.Path] = []
+    while True:
+        chain.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+
+    for component in reversed(chain):
+        if not os.path.lexists(component):
+            try:
+                os.mkdir(component, 0o700)
+                if os.name != "nt":
+                    os.chmod(component, 0o700)
+            except FileExistsError:
+                pass
+        if _is_reparse_or_symlink(component):
+            raise ValueError(f"Symlink oder NTFS-Junction in WEB_SCRAPER_HOME verboten: {component}")
+        if not component.is_dir():
+            raise ValueError(f"Pfadkomponente ist kein Verzeichnis: {component}")
+    return base
+
+
 class _PinnedHTTPConnection(http.client.HTTPConnection):
     def __init__(self, host: str, port: int, pinned_ip: str, timeout: float = DEFAULT_TIMEOUT):
         super().__init__(host, port, timeout=timeout)
         self.pinned_ip = pinned_ip
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self.pinned_ip, self.port), self.timeout)
-        peer = self.sock.getpeername()[0]
-        if not _same_address(peer, self.pinned_ip):
-            self.sock.close()
-            raise BlockedTargetError(
-                f"Connected peer {peer} differs from validated address {self.pinned_ip}"
-            )
+        raw = socket.create_connection((self.pinned_ip, self.port), self.timeout)
+        try:
+            peer = raw.getpeername()[0]
+            if not _same_address(peer, self.pinned_ip):
+                raise BlockedTargetError(
+                    f"Connected peer {peer} differs from validated address {self.pinned_ip}"
+                )
+        except BaseException:
+            raw.close()
+            raise
+        self.sock = raw
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -177,55 +412,71 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         raw = socket.create_connection((self.pinned_ip, self.port), self.timeout)
-        peer = raw.getpeername()[0]
-        if not _same_address(peer, self.pinned_ip):
+        try:
+            peer = raw.getpeername()[0]
+            if not _same_address(peer, self.pinned_ip):
+                raise BlockedTargetError(
+                    f"Connected peer {peer} differs from validated address {self.pinned_ip}"
+                )
+            server_hostname = _strip_ip_brackets(self.host).rstrip(".")
+            wrapped = self._context.wrap_socket(raw, server_hostname=server_hostname)
+        except BaseException:
             raw.close()
-            raise BlockedTargetError(
-                f"Connected peer {peer} differs from validated address {self.pinned_ip}"
-            )
-        server_hostname = self.host.strip("[]")
-        self.sock = self._context.wrap_socket(raw, server_hostname=server_hostname)
+            raise
+        self.sock = wrapped
 
 
 def _guard_target(url: str, allow_private: bool = False) -> tuple[str, list[str]]:
-    """Wirft BlockedTargetError, wenn das Ziel intern/privat ist.
-    Gibt (host, resolved_ips) zurück.
+    """Wirft BlockedTargetError, wenn das Ziel intern/privat oder syntaktisch unsicher ist.
+    Gibt (canonical_ascii_host, resolved_ips) zurück.
     """
-    parsed = urlparse(url)
+    if not isinstance(allow_private, bool):
+        raise TypeError("allow_private muss ein bool sein")
+    if not isinstance(url, str) or not url:
+        raise BlockedTargetError("Leere oder ungültige URL")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise BlockedTargetError("URL enthält unzulässige Steuer- oder Leerzeichen")
+
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise BlockedTargetError(f"Ungültige URL: {exc}") from exc
+
     if parsed.scheme.lower() not in ("http", "https"):
         raise BlockedTargetError(f"Nur http/https erlaubt, nicht: {parsed.scheme!r}")
 
-    host = (parsed.hostname or "").lower()
-    if not host:
-        raise BlockedTargetError("Kein Host in URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise BlockedTargetError("URLs mit eingebetteten Zugangsdaten (userinfo) sind blockiert")
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise BlockedTargetError(f"Ungültiger Port in URL: {exc}") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise BlockedTargetError(f"Ungültiger Port in URL: {port}")
+
+    raw_host = (parsed.hostname or "").lower()
+    host, ip_literal = _canonicalize_hostname(raw_host, allow_private=allow_private)
 
     if allow_private:
-        try:
-            ipaddress.ip_address(host.strip("[]"))
-            return host, [host.strip("[]")]
-        except ValueError:
-            ips = _resolve_ips(host)
-            return host, (ips if ips else [host])
+        if ip_literal is not None:
+            return host, [ip_literal]
+        ips = _resolve_ips(host)
+        return host, (ips if ips else [host])
 
-    if host in LOCALHOST_NAMES:
+    if host in LOCALHOST_NAMES or host.endswith(".localhost"):
         raise BlockedTargetError("localhost ist blockiert (allow_private=True zum Erlauben)")
     if host in METADATA_HOSTS:
         raise BlockedTargetError(f"'{host}' ist ein Cloud-Instance-Metadata-Endpoint")
 
-    # IP-Literal prüfen
-    try:
-        ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        pass
-    else:
-        literal = host.strip("[]")
-        reason = _address_block_reason(literal)
+    if ip_literal is not None:
+        reason = _address_block_reason(ip_literal)
         if reason:
             raise BlockedTargetError(
-                f"Interne/private Zieladresse blockiert ({reason}): {host} -> {literal} "
+                f"Interne/private Zieladresse blockiert ({reason}): {raw_host} -> {ip_literal} "
                 f"(allow_private=True zum Erlauben)"
             )
-        return host, [literal]
+        return host, [ip_literal]
 
     ips = _resolve_ips(host)
     if not ips:
@@ -249,22 +500,44 @@ class WebScraper:
 
     def __init__(
         self,
-        timeout: int = DEFAULT_TIMEOUT,
+        timeout: int | float = DEFAULT_TIMEOUT,
         user_agent: str = DEFAULT_USER_AGENT,
         max_bytes: int = DEFAULT_MAX_BYTES,
         verify_ssl: bool = True,
         allow_private: bool = False,
         max_redirects: int = DEFAULT_MAX_REDIRECTS,
+        *,
+        browser_sandbox: bool = True,
     ) -> None:
+        if not isinstance(verify_ssl, bool):
+            raise TypeError("verify_ssl muss ein bool sein")
+        if not isinstance(allow_private, bool):
+            raise TypeError("allow_private muss ein bool sein")
+        if not isinstance(browser_sandbox, bool):
+            raise TypeError("browser_sandbox muss ein bool sein")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+            raise TypeError("timeout muss eine Zahl sein")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout muss endlich und > 0 sein")
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+            raise TypeError("max_bytes muss ein int sein")
+        if max_bytes <= 0:
+            raise ValueError("max_bytes muss > 0 sein")
+        if isinstance(max_redirects, bool) or not isinstance(max_redirects, int):
+            raise TypeError("max_redirects muss ein int sein")
+        if max_redirects < 0:
+            raise ValueError("max_redirects darf nicht negativ sein")
+        if not isinstance(user_agent, str) or any(ch in user_agent for ch in ("\r", "\n", "\x00")):
+            raise ValueError("user_agent muss ein String ohne CR/LF/NUL-Steuerzeichen sein")
+
         self.timeout = timeout
         self.user_agent = user_agent
         self.max_bytes = max_bytes
         self.verify_ssl = verify_ssl
         self.allow_private = allow_private
-        if max_redirects < 0:
-            raise ValueError("max_redirects darf nicht negativ sein")
+        self.browser_sandbox = browser_sandbox
         # Eine Redirect-Grenze ist eine Sicherheitsgrenze: Wer strenger ist als der
-        # Standard, muss das durchsetzen koennen. Sonst lockert ein Umstieg auf dieses
+        # Standard, muss das durchsetzen können. Sonst lockert ein Umstieg auf dieses
         # Modul die Grenze des Aufrufers, ohne dass es jemand bemerkt.
         self.max_redirects = max_redirects
 
@@ -280,7 +553,7 @@ class WebScraper:
         """
         current = url
         for _ in range(self.max_redirects + 1):
-            host, resolved_ips = _guard_target(current, self.allow_private)
+            _, resolved_ips = _guard_target(current, self.allow_private)
             self._pinned_addresses = resolved_ips
             try:
                 resp, redirect = self._fetch_once(current)
@@ -289,7 +562,13 @@ class WebScraper:
             if redirect is None:
                 assert resp is not None
                 return resp
-            current = urljoin(current, redirect)
+            redirect_clean = redirect.strip(" \t")
+            if not redirect_clean or any(ch in redirect_clean for ch in ("\r", "\n", "\x00")):
+                raise FetchError("Ungültiger Redirect-Location-Header")
+            try:
+                current = urljoin(current, redirect_clean)
+            except ValueError as exc:
+                raise FetchError(f"Ungültiges Redirect-Ziel: {exc}") from exc
         raise FetchError(f"Zu viele Redirects (>{self.max_redirects})")
 
     def _fetch_from_ip(
@@ -298,10 +577,22 @@ class WebScraper:
         pinned_ip: str,
     ) -> tuple[Optional[Response], Optional[str]]:
         """Einzelner HTTP-Hop, streng an die vorab geprüfte IP gepinnt."""
-        parsed = urlparse(url)
+        try:
+            parsed = urlparse(url)
+        except ValueError as exc:
+            raise BlockedTargetError(f"Ungültige URL: {exc}") from exc
+
         scheme = parsed.scheme.lower()
-        host = (parsed.hostname or "").lower()
-        port = parsed.port or (443 if scheme == "https" else 80)
+        raw_host = (parsed.hostname or "").lower()
+        host, _ = _canonicalize_hostname(raw_host, allow_private=self.allow_private)
+
+        try:
+            explicit_port = parsed.port
+        except ValueError as exc:
+            raise BlockedTargetError(f"Ungültiger Port in URL: {exc}") from exc
+        if explicit_port is not None and not (1 <= explicit_port <= 65535):
+            raise BlockedTargetError(f"Ungültiger Port in URL: {explicit_port}")
+        port = explicit_port if explicit_port is not None else (443 if scheme == "https" else 80)
 
         ssl_context: Optional[ssl.SSLContext] = None
         if scheme == "https":
@@ -312,32 +603,42 @@ class WebScraper:
                 ssl_context.check_hostname = False
                 ssl_context.verify_mode = ssl.CERT_NONE
 
-        connection_cls = _PinnedHTTPSConnection if scheme == "https" else _PinnedHTTPConnection
-        connection = connection_cls(
-            host=host,
-            port=port,
-            pinned_ip=pinned_ip,
-            timeout=self.timeout,
-            context=ssl_context if scheme == "https" else None,
-        )
+        if scheme == "https":
+            connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
+                host=host,
+                port=port,
+                pinned_ip=pinned_ip,
+                timeout=self.timeout,
+                context=ssl_context,
+            )
+        else:
+            connection = _PinnedHTTPConnection(
+                host=host,
+                port=port,
+                pinned_ip=pinned_ip,
+                timeout=self.timeout,
+            )
 
-        target = parsed.path or "/"
-        if parsed.query:
-            target += f"?{parsed.query}"
-        host_header = host if parsed.port is None else f"{host}:{parsed.port}"
+        target = _encode_request_target(parsed.path, parsed.query)
+        host_for_header = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        host_header = host_for_header if explicit_port is None else f"{host_for_header}:{explicit_port}"
         req_headers = {
             "Host": host_header,
             "User-Agent": self.user_agent,
             "Accept": "*/*",
         }
 
+        resp: Optional[http.client.HTTPResponse] = None
         try:
             connection.request("GET", target, headers=req_headers)
             resp = connection.getresponse()
             if resp.status in (301, 302, 303, 307, 308):
                 location = resp.headers.get("location") or resp.headers.get("Location")
                 if location:
-                    return None, location
+                    location_clean = location.strip(" \t")
+                    if any(ch in location_clean for ch in ("\r", "\n", "\x00")):
+                        raise FetchError("Ungültiger Redirect-Location-Header")
+                    return None, location_clean
             if resp.status >= 400:
                 raise FetchError(f"HTTP {resp.status}: {resp.reason}")
 
@@ -347,7 +648,7 @@ class WebScraper:
 
             hdrs = {k: v for k, v in resp.headers.items()}
             ctype = resp.headers.get("content-type", "")
-            charset = resp.headers.get_content_charset() or "utf-8"
+            charset = _resolve_safe_charset(resp.headers.get_content_charset())
 
             return Response(
                 url=url,
@@ -357,6 +658,8 @@ class WebScraper:
                 content_type=ctype,
             ), None
         finally:
+            if resp is not None:
+                resp.close()
             connection.close()
 
     def _fetch_once(
@@ -387,60 +690,69 @@ class WebScraper:
         raise FetchError("Keine validierte Adresse für die Verbindung verfügbar")
 
     def _fetch_once_requests(self, url: str, requests: Any):
-        headers = {"User-Agent": self.user_agent}
+        _guard_target(url, self.allow_private)
+        req_headers = {"User-Agent": self.user_agent}
         try:
             try:
                 resp = requests.get(
-                    url, timeout=self.timeout, headers=headers,
+                    url, timeout=self.timeout, headers=req_headers,
                     allow_redirects=False, stream=True,
                 )
             except requests.exceptions.SSLError:
                 if self.verify_ssl:
                     raise
                 resp = requests.get(
-                    url, timeout=self.timeout, headers=headers,
+                    url, timeout=self.timeout, headers=req_headers,
                     allow_redirects=False, stream=True, verify=False,
                 )
-            if resp.is_redirect and resp.headers.get("location"):
-                location = resp.headers["location"]
+            try:
+                if resp.is_redirect and resp.headers.get("location"):
+                    location = resp.headers["location"].strip(" \t")
+                    if any(ch in location for ch in ("\r", "\n", "\x00")):
+                        raise FetchError("Ungültiger Redirect-Location-Header")
+                    return None, location
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=16_384):
+                    if not chunk:
+                        continue
+                    remaining = self.max_bytes - total
+                    if remaining <= 0:
+                        break
+                    if len(chunk) > remaining:
+                        chunks.append(chunk[:remaining])
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                raw = b"".join(chunks)
+                encoding = _resolve_safe_charset(resp.encoding)
+                text = raw.decode(encoding, errors="replace")
+                return Response(
+                    url=str(resp.url),
+                    status=resp.status_code,
+                    headers={k: v for k, v in resp.headers.items()},
+                    text=text,
+                    content_type=resp.headers.get("content-type", ""),
+                ), None
+            finally:
                 resp.close()
-                return None, location
-            resp.raise_for_status()
-            # Größenlimit beim Streamen durchsetzen
-            chunks: list[bytes] = []
-            total = 0
-            for chunk in resp.iter_content(chunk_size=16_384):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > self.max_bytes:
-                    break
-                chunks.append(chunk)
-            raw = b"".join(chunks)
-            encoding = resp.encoding or "utf-8"
-            text = raw.decode(encoding, errors="replace")
-            return Response(
-                url=str(resp.url),
-                status=resp.status_code,
-                headers={k: v for k, v in resp.headers.items()},
-                text=text,
-                content_type=resp.headers.get("content-type", ""),
-            ), None
-        except BlockedTargetError:
+        except (BlockedTargetError, FetchError):
             raise
         except Exception as exc:  # requests.RequestException u.a.
             raise FetchError(str(exc)) from exc
 
     def _fetch_once_urllib(self, url: str):
-        import ssl
         import urllib.error
         import urllib.request
+
+        _guard_target(url, self.allow_private)
 
         class _NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, hdrs, newurl):
                 return None  # Redirects nicht automatisch folgen
 
-        handlers = [_NoRedirect()]
+        handlers: list[Any] = [_NoRedirect()]
         if not self.verify_ssl:
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
@@ -455,7 +767,7 @@ class WebScraper:
                     raw = raw[: self.max_bytes]
                 hdrs = {k: v for k, v in resp.headers.items()}
                 ctype = resp.headers.get("content-type", "")
-                charset = resp.headers.get_content_charset() or "utf-8"
+                charset = _resolve_safe_charset(resp.headers.get_content_charset())
                 return Response(
                     url=resp.geturl(),
                     status=getattr(resp, "status", 200) or 200,
@@ -467,8 +779,13 @@ class WebScraper:
             if exc.code in (301, 302, 303, 307, 308):
                 location = exc.headers.get("location")
                 if location:
-                    return None, location
+                    location_clean = location.strip(" \t")
+                    if any(ch in location_clean for ch in ("\r", "\n", "\x00")):
+                        raise FetchError("Ungültiger Redirect-Location-Header") from exc
+                    return None, location_clean
             raise FetchError(f"HTTP {exc.code}: {exc.reason}") from exc
+        except (BlockedTargetError, FetchError):
+            raise
         except Exception as exc:
             raise FetchError(str(exc)) from exc
 
@@ -500,15 +817,35 @@ class WebScraper:
         }
 
     def links(self, url: str, limit: int = 200) -> dict:
-        """Alle (deduplizierten, absoluten) Links einer Seite."""
+        """Alle (deduplizierten, absoluten http/https-) Links einer Seite."""
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise TypeError("limit muss ein int sein")
+        if limit < 0:
+            raise ValueError("limit darf nicht negativ sein")
+
         resp = self._fetch(url)
+        if limit == 0:
+            return {"operation": "links", "url": resp.url, "count": 0, "links": []}
+
         pairs = self._parse_links(resp.text)
         seen: set[str] = set()
         result: list[dict] = []
         for href, text in pairs:
-            if href.startswith(("javascript:", "mailto:", "tel:", "#")):
+            href_clean = href.strip()
+            if not href_clean or href_clean.startswith("#"):
                 continue
-            absolute = urljoin(resp.url, href)
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in href_clean):
+                continue
+            lower_href = href_clean.lower()
+            if lower_href.startswith(("javascript:", "mailto:", "tel:", "data:", "vbscript:", "file:")):
+                continue
+            try:
+                absolute = urljoin(resp.url, href_clean)
+                parsed_abs = urlparse(absolute)
+            except ValueError:
+                continue
+            if parsed_abs.scheme.lower() not in ("http", "https") or not parsed_abs.netloc:
+                continue
             if absolute in seen:
                 continue
             seen.add(absolute)
@@ -537,36 +874,66 @@ class WebScraper:
 
     def screenshot(self, url: str, out_path: Optional[str] = None) -> dict:
         """Screenshot via selenium (Extra). out_path default: ~/.web-scraper."""
-        _guard_target(url, self.allow_private)
+        host, resolved_ips = _guard_target(url, self.allow_private)
+        validated_out: Optional[str] = None
+        if out_path is not None:
+            validated_out = _validate_output_file_path(out_path)
+
         try:
-            from selenium import webdriver
-            from selenium.webdriver.chrome.options import Options
+            from selenium import webdriver  # type: ignore
+            from selenium.webdriver.chrome.options import Options  # type: ignore
         except ImportError as exc:
             raise FetchError(
                 "selenium nicht installiert: pip install web-scraper[screenshot]"
             ) from exc
 
-        if out_path is None:
-            base = os.environ.get(
+        if validated_out is None:
+            base_raw = os.environ.get(
                 "WEB_SCRAPER_HOME", os.path.join(os.path.expanduser("~"), ".web-scraper")
             )
-            os.makedirs(base, exist_ok=True)
-            out_path = os.path.join(base, f"screenshot_{abs(hash(url)) & 0xFFFFFF:06x}.png")
+            base_dir = _prepare_default_screenshot_dir(base_raw)
+            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+            validated_out = _validate_output_file_path(str(base_dir / f"screenshot_{digest}.png"))
 
         options = Options()
         options.add_argument("--headless=new")
-        options.add_argument("--no-sandbox")
+        if not self.browser_sandbox:
+            options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
+        options.add_argument("--disable-extensions")
+        options.add_argument("--disable-background-networking")
+        options.add_argument("--no-first-run")
         options.add_argument("--window-size=1280,1024")
         options.add_argument(f"--user-agent={self.user_agent}")
+
+        if not self.allow_private and resolved_ips:
+            is_ip_literal = False
+            try:
+                ipaddress.ip_address(_strip_ip_brackets(host))
+                is_ip_literal = True
+            except ValueError:
+                is_ip_literal = False
+            if not is_ip_literal:
+                pinned = resolved_ips[0]
+                pin_target = f"[{pinned}]" if ":" in pinned and not pinned.startswith("[") else pinned
+                options.add_argument(
+                    f"--host-resolver-rules=MAP {host} {pin_target}, EXCLUDE localhost"
+                )
+
         driver = webdriver.Chrome(options=options)
         try:
             driver.set_page_load_timeout(self.timeout)
             driver.get(url)
-            driver.save_screenshot(out_path)
+            final_url = getattr(driver, "current_url", None)
+            if not isinstance(final_url, str) or not final_url.strip():
+                raise BlockedTargetError("Browser lieferte keine überprüfbare Ziel-URL nach dem Laden")
+            _guard_target(final_url, self.allow_private)
+            # Erneute Pfadprüfung unmittelbar vor dem Schreibzugriff (schließt Seitenlade-TOCTOU)
+            validated_out = _validate_output_file_path(validated_out)
+            driver.save_screenshot(validated_out)
         finally:
             driver.quit()
-        return {"operation": "screenshot", "url": url, "path": out_path}
+        return {"operation": "screenshot", "url": url, "path": validated_out}
 
     # -- Parsing-Hilfen (bs4-bevorzugt, Regex-Fallback) ---------------------
 
@@ -594,7 +961,7 @@ class WebScraper:
 
     def _parse_forms(self, html: str) -> list[dict]:
         soup = self._soup(html)
-        forms: list[dict] = []
+        forms_: list[dict] = []
         if soup is not None:
             for form in soup.find_all("form"):
                 fields = []
@@ -608,12 +975,12 @@ class WebScraper:
                     fields.append({"tag": "textarea", "name": ta.get("name", "")})
                 for sel in form.find_all("select"):
                     fields.append({"tag": "select", "name": sel.get("name", "")})
-                forms.append({
+                forms_.append({
                     "action": form.get("action", ""),
                     "method": (form.get("method") or "GET").upper(),
                     "fields": fields,
                 })
-            return forms
+            return forms_
         # Regex-Fallback
         for form_match in re.finditer(r"<form([^>]*)\s*>(.*?)</form>", html, re.DOTALL | re.IGNORECASE):
             attrs = form_match.group(1)
@@ -644,12 +1011,12 @@ class WebScraper:
                     "tag": "select",
                     "name": name.group(1) if name else "",
                 })
-            forms.append({
+            forms_.append({
                 "action": action.group(1) if action else "",
                 "method": (method.group(1).upper() if method else "GET"),
                 "fields": fields,
             })
-        return forms
+        return forms_
 
     def _extract_content(self, html: str, url: str) -> tuple[str, str, str]:
         """Gibt (text, method, format) zurück."""
@@ -693,8 +1060,8 @@ def get(url: str, **kwargs: Any) -> dict:
     return _scraper(**kwargs).get(url)
 
 
-def links(url: str, **kwargs: Any) -> dict:
-    return _scraper(**kwargs).links(url)
+def links(url: str, limit: int = 200, **kwargs: Any) -> dict:
+    return _scraper(**kwargs).links(url, limit=limit)
 
 
 def forms(url: str, **kwargs: Any) -> dict:
@@ -783,24 +1150,25 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--out", help="Ausgabedatei für screenshot")
     args = parser.parse_args(argv)
 
-    scraper = WebScraper(
-        timeout=args.timeout,
-        verify_ssl=not args.no_verify_ssl,
-        allow_private=args.allow_private,
-    )
     try:
+        scraper = WebScraper(
+            timeout=args.timeout,
+            verify_ssl=not args.no_verify_ssl,
+            allow_private=args.allow_private,
+        )
         if args.operation == "screenshot":
             data = scraper.screenshot(args.url, args.out)
         else:
             data = getattr(scraper, args.operation)(args.url)
-    except (FetchError, BlockedTargetError) as exc:
+    except (FetchError, BlockedTargetError, ValueError, TypeError) as exc:
         print(f"Fehler: {exc}", file=sys.stderr)
         return 1
 
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         print(_format_human(data))
     return 0
 

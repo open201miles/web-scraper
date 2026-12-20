@@ -10,25 +10,25 @@ Version: 0.1.1
 
 ## Summary
 
-web-scraper is a lightweight, dependency-free (by default) Python tool and library for web scraping and content extraction. It was extracted from the BACH system's `web_scrape.py` module to serve as a standalone utility. 
+web-scraper is a lightweight, dependency-free (by default) Python tool and library for web scraping and content extraction. It was extracted from the BACH system's `web_scrape.py` module to serve as a standalone utility.
 
 It provides six core operations:
 1. `get`: Fetch page body (truncated to 10k preview characters by default).
-2. `links`: Extract all deduplicated absolute links, filtering out mailto, tel, javascript, and anchor links.
+2. `links`: Extract all deduplicated absolute `http`/`https` links, filtering out `mailto`, `tel`, `javascript`, `data`, `vbscript`, `file`, and anchor links.
 3. `forms`: Parse forms, form actions, methods, and fields.
 4. `headers`: Retrieve full response headers.
 5. `extract`: Extract main text/Markdown content, stripping out boilerplate navigation, scripts, and styling.
-6. `screenshot`: Save a PNG screenshot of a page (requires selenium and Chrome webdriver).
+6. `screenshot`: Save a PNG screenshot of a page (requires `selenium` and Chrome WebDriver; runs with Chromium sandbox enabled by default, `--host-resolver-rules` pinning, `current_url` post-navigation check, and symlink-safe output validation).
 
 ### Backend & Upgrades
-The tool runs purely on Python's standard library (urllib + html.parser/regex) out of the box. Optional package upgrades improve robust behavior:
-- `requests`: improved HTTP client (redirect, SSL fallback).
-- `beautifulsoup4`: clean parsing of links, forms, and elements.
-- `trafilatura`: advanced Markdown main content extraction.
-- `selenium`: page rendering and screenshots.
+The tool runs purely on Python's standard library (`http.client`, `urllib`, `html.parser`, `re`) out of the box. Optional package upgrades improve extraction fidelity:
+- `requests>=2.33.0`: optional HTTP client helper.
+- `beautifulsoup4>=4.12.0`: clean DOM parsing of links, forms, and elements.
+- `trafilatura>=1.8.0`: advanced Markdown main content extraction (`Apache-2.0`).
+- `selenium>=4.14.0`: headless page rendering and screenshots.
 
 ### Security
-To prevent Server-Side Request Forgery (SSRF), all operations resolve target hosts and block private, loopback, link-local, multicast, and unspecified IP ranges unless explicit permission is granted via `allow_private=True`.
+To prevent Server-Side Request Forgery (SSRF) and DNS rebinding, all operations resolve target hosts once per hop, bind sockets directly to the validated IP, and block private, loopback, link-local, CGNAT (`100.64.0.0/10`), multicast, cloud metadata, FQDN trailing-dot/`*.localhost`, and IPv6 transition tunnel ranges (IPv4-mapped, 6to4, Teredo, NAT64, ISATAP, Zone-IDs) unless explicit permission is granted via strict boolean `allow_private=True`.
 
 ## CLI Usage
 
@@ -59,30 +59,31 @@ web-scraper get links forms headers
 urllib HTML parser regex fallback scraper
 trafilatura python BeautifulSoup fallback
 extract main content webpage markdown python
-ellmos web-scraper python
+open201miles web-scraper python
 ```
 
 ## External Discovery Notes
 
-- The package is named `web-scraper` and lives under the `ellmos-ai` organization.
-- It differentiates from other scrapers by its strict "zero dependencies by default" rule, and its native SSRF protection guard blocking localhost/internal subnets.
+- The package is named `web-scraper` and is published at `https://github.com/open201miles/web-scraper`.
+- It differentiates from other scrapers by its strict "zero dependencies by default" rule, and its native DNS-pinning SSRF protection guard blocking localhost, CGNAT, and internal subnets.
 - Good discovery terms: local-first scraping, LLM-ready markdown extraction, lightweight browser helper, SSRF-guarded fetcher.
 
 ## Important Files
 
 - `README.md`: English documentation (18-point dual-anchor navigation).
 - `README_de.md`: German documentation (18-point dual-anchor navigation).
+- `SKILL.md`: Dual-use human & LLM agent skill specification (Policy P-022).
 - `NOTICE`: Canonical root attribution file (Lukas Geiger / ellmos-ai / open-bricks).
 - `THIRD_PARTY_LICENSES.md`: Level 1 SBOM and unprivileged RunAsInvoker non-elevation certification.
-- `MARKETING-LOG.txt`: Discoverability, target personas, and 5-way competitive matrix audit log.
 - `WIRING.md`: System wiring details and architecture.
 - `RELEASE_GATE.md`: Release readiness checklist.
-- `SECURITY.md`: Security policy, vulnerability reports, § 521 BGB disclaimer, and 48h SLA.
+- `SECURITY.md`: Security policy, vulnerability reports, § 521 BGB disclaimer, and 48h/5d/30d response targets.
 - `TODO.md`: Project status and overall roadmap.
-- `pyproject.toml`: package metadata and installation dependencies.
-- `web_scraper/core.py`: core implementation containing WebScraper.
-- `tests/test_web_scraper.py`: offline-only unit tests.
-- `tests/test_metadata.py`: automated PEP 621 metadata, CI workflows, and contract test suite.
+- `pyproject.toml`: Package metadata and installation dependencies.
+- `web_scraper/core.py`: Core implementation containing `WebScraper`.
+- `web_scraper/py.typed`: PEP 561 inline typing marker.
+- `tests/test_web_scraper.py`: Offline unit and DNS-pinning tests.
+- `tests/test_security_hardening.py`: Adversarial SSRF, tunnel, sandbox, symlink, and input boundary tests.
+- `tests/test_metadata.py`: Automated PEP 621/639 metadata, Data-Gate, CI workflows, and contract test suite.
 
-## Last-checked: 2026-09-22
-
+## Last-checked: 2026-12-20

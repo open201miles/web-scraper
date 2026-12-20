@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 *.pyc
+*.pyo
+*.pyd
 *.egg-info/
 .eggs/
 build/
@@ -18,21 +20,54 @@ wheelhouse/
 .pytest_tmp*/
 .ruff_cache/
 .coverage
+.coverage.*
 coverage/
 htmlcov/
 
-# Umgebung / Secrets
+# Umgebung, Auth & Secrets
 .env
+.env.local
+.env.*
+.npmrc
+.pypirc
 *.key
 *.pem
+*.p12
+*.pfx
+*.crt
+*.cert
+*.csr
+*.secret
+*.token
+credentials.json
+secrets.json
+*secret*.json
+*token*.json
+token.json
+tokens.json
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+*recovery*code*.txt
+
+# Pre-Push Data-Gate: Laufzeit-DBs, Dumps, Exporte & interne Logs
+*.db
+*.sqlite*
+*.bachdb*
+*export*.csv
+*dump*
+inbox_config*
+TO-DECIDE-USER*
+MARKETING-LOG.txt
+data/
+data/temp/**
 
 # Lokale Daten / Ausgaben
 .web-scraper/
 *.png
 *.jpg
 scrape_cache/
-*.db
-data/
 
 # Banner-Assets sind Ausnahme von *.png
 !assets/banner.png
@@ -46,13 +81,22 @@ data/
 *.sync-temp-*
 *-ASUS-GEI.*
 *-WORKSTATION-LG.*
+*-IDEAPAD-GEI*
+CONFLICT_REVIEW_LOG*
 
 # Lock-Dateien (Multi-Agent-Koordination & Projekt-Sperren)
 LOCK
 LOCK.*
 *.lock
 LOCK*.txt
+LOCK-CACHE*
 LOCK.permissions.json
+
+# Agenten-Arbeitsverzeichnisse
+.claude/
+.codex/
+.gemini/
+.agent/
 
 # Editor / OS / Temp
 .vscode/

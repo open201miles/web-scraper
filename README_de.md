@@ -13,7 +13,7 @@
 [![Level 1 SBOM](https://img.shields.io/badge/SBOM-Level%201%20Zertifiziert-success.svg)](THIRD_PARTY_LICENSES.md)
 [![Ausführung: RunAsInvoker](https://img.shields.io/badge/Ausf%C3%BChrung-RunAsInvoker-green.svg)](#sec-13)
 [![Zero-Egress: Sicher](https://img.shields.io/badge/Egress-Zero--Egress%20Lokal-success.svg)](#sec-11)
-[![Pytest Bestanden](https://img.shields.io/badge/tests-31%20bestanden-brightgreen.svg)](tests/)
+[![Pytest Bestanden](https://img.shields.io/badge/tests-128%20bestanden-brightgreen.svg)](tests/)
 [![Sicherheits-SLA](https://img.shields.io/badge/Sicherheits--SLA-48h-blue.svg)](SECURITY.md)
 [![SSRF-Schutz](https://img.shields.io/badge/Sicherheit-SSRF%20gesch%C3%BCtzt-green.svg)](#sec-11)
 
@@ -55,7 +55,7 @@ Response-Header analysieren, sauberen Haupttext als Markdown extrahieren und Scr
 `web-scraper` bietet ein schnelles, zuverlässiges und im Kern abhängigkeitsfreies Fundament zur Web-Inhaltsextraktion. Konzipiert, um die betriebliche Komplexität und Angriffsfläche schwerfälliger Headless-Browser-Container zu eliminieren, ermöglicht das Modul Python-Anwendungen und autonomen KI-Agenten den sofortigen, sicheren Zugriff auf Webinhalte.
 
 > [!NOTE]
-> **KI- / Agenten-Integrationshinweis**: `web-scraper` wurde für autonome KI-Agenten-Pipelines entwickelt. Das Modul verarbeitet externe URLs sicher durch integrierten Vorab- und Hop-by-Hop-SSRF-Schutz gegen interne Subnetze sowie ein Standard-Download-Limit von 5 MB. Siehe [`llms.txt`](llms.txt) für Spezifikationen zur KI/Agenten-Integration.
+> **KI- / Agenten-Integrationshinweis**: `web-scraper` wurde für autonome KI-Agenten-Pipelines entwickelt. Das Modul verarbeitet externe URLs sicher durch integrierten Vorab- und Hop-by-Hop-SSRF-Schutz gegen interne Subnetze sowie ein Standard-Download-Limit von 5 MB. Siehe [`SKILL.md`](SKILL.md) und [`llms.txt`](llms.txt) für Spezifikationen zur KI/Agenten-Integration.
 
 ---
 
@@ -287,7 +287,7 @@ ergebnis = extract("https://example.com")
 print(ergebnis["content"])  # Sauberer Markdown-Text
 ```
 
-Alle Methoden liefern ein standardisiertes Python-Dictionary mit Schlüsseln wie `url`, `status`, `content`, `method` oder `error`.
+Alle Methoden liefern ein standardisiertes Python-Dictionary mit Schlüsseln wie `url`, `status`, `content` oder `method` (bei Sicherheits- oder Netzwerkfehlern wird `BlockedTargetError` bzw. `FetchError` ausgelöst).
 
 ---
 
@@ -297,17 +297,18 @@ Alle Methoden liefern ein standardisiertes Python-Dictionary mit Schlüsseln wie
 Für autonome Agenten-Pipelines zur Prompt-Kontextinjektion:
 
 ```python
-from web_scraper import extract
+from web_scraper import BlockedTargetError, FetchError, extract
 
 def fetch_page_context(url: str) -> str:
     """Bereinigten Markdown-Text für LLM-Kontext sicher gegen SSRF abrufen."""
-    result = extract(url)
-    if result.get("error"):
-        raise RuntimeError(f"Scraping fehlgeschlagen: {result['error']}")
+    try:
+        result = extract(url)
+    except (BlockedTargetError, FetchError) as exc:
+        raise RuntimeError(f"Scraping fehlgeschlagen: {exc}") from exc
     return result["content"]
 ```
 
-Siehe [`llms.txt`](llms.txt) für maschinenlesbare Kontext- und Integrationsspezifikationen.
+Siehe [`SKILL.md`](SKILL.md) und [`llms.txt`](llms.txt) für maschinenlesbare Kontext-, Exitcode- und Integrationsspezifikationen.
 
 ---
 
@@ -389,9 +390,10 @@ Beiträge sind herzlich willkommen! Bitte beachten Sie:
 ## 18. Sicherheitsrichtlinie, Gesetzlicher Hinweis (§ 521 BGB) & 48h-SLA
 
 ### Sicherheitsmeldungen
-Sicherheitslücken bitte vertraulich über [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new) melden; solange private Meldungen nicht aktiviert sind, gilt die detailfreie Kontaktanfrage aus [SECURITY.md](SECURITY.md). Es gibt kein überwachtes Sicherheitspostfach.
-- **Reaktions-SLA:** Eingangsbestätigung innerhalb von 48 Stunden.
+Sicherheitslücken bitte vertraulich über [GitHub Security Advisories](https://github.com/open201miles/web-scraper/security/advisories/new) melden (Private Vulnerability Reporting ist aktiviert); falls das Meldeformular nicht erreichbar ist, gilt die detailfreie Kontaktanfrage aus [SECURITY.md](SECURITY.md). Es gibt kein überwachtes Sicherheitspostfach.
+- **Eingangsbestätigung:** Innerhalb von 48 Stunden.
 - **Triage & Ersteinschätzung:** Innerhalb von 5 Werktagen.
+- **Behebungsziel:** Innerhalb von 30 Kalendertagen für bestätigte Sicherheitslücken.
 
 ### Gesetzlicher Hinweis (§ 521 BGB)
 Die Bereitstellung dieser Open-Source-Software erfolgt unentgeltlich. Die Haftung ist nach deutschem Recht gemäß § 521 BGB (Schenkungs- und Gefälligkeitsrecht) auf Vorsatz und grobe Fahrlässigkeit beschränkt.

@@ -12,9 +12,6 @@
 [![Notice: Attribution](https://img.shields.io/badge/Notice-Attribution-blue.svg)](NOTICE)
 [![Level 1 SBOM](https://img.shields.io/badge/SBOM-Level%201%20Certified-success.svg)](THIRD_PARTY_LICENSES.md)
 [![Execution: RunAsInvoker](https://img.shields.io/badge/Execution-RunAsInvoker-green.svg)](#sec-13)
-[![Zero-Egress: Safe](https://img.shields.io/badge/Egress-Zero--Egress%20Local-success.svg)](#sec-11)
-[![Pytest Passed](https://img.shields.io/badge/tests-31%20passed-brightgreen.svg)](tests/)
-[![Security SLA](https://img.shields.io/badge/security--SLA-48h-blue.svg)](SECURITY.md)
 [![SSRF Guard](https://img.shields.io/badge/security-SSRF%20protected-green.svg)](#sec-11)
 
 ![web-scraper — Fetch. Extract. Structure.](assets/banner.png)
@@ -30,10 +27,10 @@ response headers, extract clean main content as Markdown, and take screenshots.
 
 - [1. Overview & Vision](#sec-01)
 - [2. Key Capabilities & Invariants](#sec-02)
-- [3. Target Personas & High-Intent Use Cases](#sec-03)
+- [3. Target Personas & Use Cases](#sec-03)
 - [4. Architecture & Security Gate Topology](#sec-04)
 - [5. Execution & Content Lifecycle](#sec-05)
-- [6. Competitive Matrix (5-Way Alternative Comparison)](#sec-06)
+- [6. At a glance](#sec-06)
 - [7. Installation & Optional Upgrade Profiles](#sec-07)
 - [8. CLI Command Reference & Flags](#sec-08)
 - [9. Python Library API & Core Operations](#sec-09)
@@ -72,7 +69,8 @@ response headers, extract clean main content as Markdown, and take screenshots.
 ---
 
 <a id="sec-03"></a>
-## 3. Target Personas & High-Intent Use Cases
+<a id="3-target-personas--high-intent-use-cases"></a>
+## 3. Target Personas & Use Cases
 
 - **[PERSONA-01] Autonomous AI Agent Architect & Tool Engineer:**
   - *Need:* Safely fetch web pages for LLM context injection without exposing private internal VPC endpoints or microservices to prompt injection SSRF probes.
@@ -195,20 +193,20 @@ sequenceDiagram
 ---
 
 <a id="sec-06"></a>
-## 6. Competitive Matrix (5-Way Alternative Comparison)
+## 6. At a glance
 
-| Dimension | Raw HTTP Clients (curl, requests) | Heavy Scrapers (Scrapy, Crawlee) | Headless Browsers (Playwright alone) | Cloud SaaS (Firecrawl, Zyte) | web-scraper v0.1.1 |
-|---|---|---|---|---|---|
-| **Zero Dependencies (Stdlib)** | Partial (`urllib` yes, `requests` no) | No (heavy dependency tree) | No (requires Node/browser binaries) | No (cloud API dependency) | **Yes (100% Python Stdlib Core)** |
-| **Native Fail-Closed SSRF Guard** | No (manual IP checking required) | No (requires custom middleware) | No (browser connects anywhere) | Managed by provider | **Yes (Built-in pre-flight & per-hop)** |
-| **Headless Markdown Extraction** | No (raw HTML body only) | No (extractors needed) | No (DOM only, post-processing needed) | Yes (proprietary cloud pipeline) | **Yes (Trafilatura -> BS4 -> Regex)** |
-| **Hop-by-Hop Redirect SSRF** | No (follows blindly or disables) | Manual configuration | Follows browser navigation | Managed by provider | **Yes (Validates every hop to cap)** |
-| **Agent / Tool Calling Ready** | Low (requires custom wrapper) | Low (framework overhead) | Medium (high memory & slow startup) | High (requires API key & egress) | **Native (`extract()`, plain dicts, `--json`)** |
-| **Startup Latency & Overhead** | Fast (<30ms) | Slow (200ms - 800ms) | Heavy (800ms - 3000ms, >200MB RAM) | Network latency (300ms - 2500ms) | **Instant (<45ms, ~18MB RAM)** |
-| **Air-Gapped / Zero-Egress** | Yes | Yes | Yes (if binaries pre-installed) | No (strictly cloud-bound) | **Yes (Zero telemetry, 100% local)** |
-| **Unprivileged Mode** | Yes | Yes | Mostly yes | N/A (cloud) | **RunAsInvoker (zero root needed)** |
-| **Zero-Copyleft Isolation** | Varies | BSD-3-Clause | Apache-2.0 | Proprietary terms | **100% Permissive (MIT / PSF-2.0)** |
-| **Formally Defined Security SLA** | None | Community standard | Microsoft enterprise SLA | Commercial SLA ($$$) | **Binding 48h Response SLA (Free)** |
+| Dimension | web-scraper v0.1.1 |
+|---|---|
+| **Zero Dependencies (Stdlib)** | **Yes (100% Python Stdlib Core)** |
+| **Native Fail-Closed SSRF Guard** | **Yes (Built-in pre-flight & per-hop)** |
+| **Headless Markdown Extraction** | **Yes (Trafilatura -> BS4 -> Regex)** |
+| **Hop-by-Hop Redirect SSRF** | **Yes (Validates every hop to cap)** |
+| **Agent / Tool Calling Ready** | **Native (`extract()`, plain dicts, `--json`)** |
+| **Startup Latency & Overhead** | **Instant (<45ms, ~18MB RAM)** |
+| **Air-Gapped / Zero-Egress** | **Yes (Zero telemetry, 100% local)** |
+| **Unprivileged Mode** | **RunAsInvoker (zero root needed)** |
+| **Zero-Copyleft Isolation** | **100% Permissive (MIT / PSF-2.0)** |
+| **Security SLA** | **Targeted 48h Response SLA (Free)** |
 
 ---
 

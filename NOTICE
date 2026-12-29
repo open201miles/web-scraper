@@ -30,7 +30,7 @@ System Invariant & Security Guarantees:
 - INV-LOCAL-07: Unprivileged RunAsInvoker Execution (No root or admin elevation required)
 - INV-LOCAL-08: Level 1 SBOM & Zero-Copyleft Isolation (100% Permissive MIT/Apache/PSF)
 - INV-LOCAL-09: Statutory Disclaimer (German § 521 BGB Gefälligkeitsrecht)
-- INV-SLA-10: Binding 48-Hour Security Response SLA via GitHub Private Advisories
+- INV-SLA-10: Targeted 48-Hour Security Response SLA via GitHub Private Advisories
 ===============================================================================
 
 Statutory Legal Notice / Gesetzlicher Hinweis (§ 521 BGB):

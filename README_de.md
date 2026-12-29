@@ -12,9 +12,6 @@
 [![Notice: Attribution](https://img.shields.io/badge/Notice-Attribution-blue.svg)](NOTICE)
 [![Level 1 SBOM](https://img.shields.io/badge/SBOM-Level%201%20Zertifiziert-success.svg)](THIRD_PARTY_LICENSES.md)
 [![Ausführung: RunAsInvoker](https://img.shields.io/badge/Ausf%C3%BChrung-RunAsInvoker-green.svg)](#sec-13)
-[![Zero-Egress: Sicher](https://img.shields.io/badge/Egress-Zero--Egress%20Lokal-success.svg)](#sec-11)
-[![Pytest Bestanden](https://img.shields.io/badge/tests-31%20bestanden-brightgreen.svg)](tests/)
-[![Sicherheits-SLA](https://img.shields.io/badge/Sicherheits--SLA-48h-blue.svg)](SECURITY.md)
 [![SSRF-Schutz](https://img.shields.io/badge/Sicherheit-SSRF%20gesch%C3%BCtzt-green.svg)](#sec-11)
 
 ![web-scraper — Fetch. Extract. Structure.](assets/banner.png)
@@ -33,7 +30,7 @@ Response-Header analysieren, sauberen Haupttext als Markdown extrahieren und Scr
 - [3. Zielgruppen-Personas & Anwendungsfälle](#sec-03)
 - [4. Architektur & Sicherheits-Gate-Topologie](#sec-04)
 - [5. Ausführungs- & Inhalts-Lebenszyklus](#sec-05)
-- [6. Vergleichsmatrix (5-Wege-Alternativenvergleich)](#sec-06)
+- [6. Eigenschaften im Überblick](#sec-06)
 - [7. Installation & optionale Upgrade-Profile](#sec-07)
 - [8. CLI-Befehlsreferenz & Parameter](#sec-08)
 - [9. Python-Bibliotheks-API & Kernoperationen](#sec-09)
@@ -195,20 +192,20 @@ sequenceDiagram
 ---
 
 <a id="sec-06"></a>
-## 6. Vergleichsmatrix (5-Wege-Alternativenvergleich)
+## 6. Eigenschaften im Überblick
 
-| Kriterium | Reine HTTP-Clients (curl, requests) | Schwere Scraper (Scrapy, Crawlee) | Headless-Browser (Playwright allein) | Cloud-SaaS (Firecrawl, Zyte) | web-scraper v0.1.1 |
-|---|---|---|---|---|---|
-| **Zero Dependencies (Stdlib)** | Teils (`urllib` ja, `requests` nein) | Nein (großer Abhängigkeitsbaum) | Nein (benötigt Node/Browser-Binaries) | Nein (Cloud-API-Abhängigkeit) | **Ja (100 % Python-Standardbibliothek)** |
-| **Nativer Fail-Closed SSRF-Schutz** | Nein (manuelle IP-Prüfung nötig) | Nein (benötigt Middleware) | Nein (Browser verbindet beliebig) | Durch Cloud-Anbieter verwaltet | **Ja (Integrierter Vorab- & Hop-Schutz)** |
-| **Headless Markdown-Extraktion** | Nein (nur roher HTML-Body) | Nein (Extraktoren erforderlich) | Nein (nur DOM, Nachbearbeitung nötig) | Ja (proprietäre Cloud-Pipeline) | **Ja (Trafilatura -> BS4 -> Regex)** |
-| **Hop-by-Hop-Redirect-Validierung** | Nein (folgt blind oder deaktiviert) | Manuelle Konfiguration | Folgt Browser-Navigation | Durch Cloud-Anbieter verwaltet | **Ja (Jeder Hop bis zum Limit geprüft)** |
-| **KI-Agenten / Tool-Calling** | Gering (benötigt Wrapper) | Gering (Framework-Overhead) | Mittel (hoher RAM & langsame Starts) | Hoch (erfordert API-Key & Egress) | **Nativ (`extract()`, Dicts, `--json`)** |
-| **Startzeit & Ressourcenbedarf** | Schnell (<30 ms) | Langsam (200 ms - 800 ms) | Schwer (800 ms - 3000 ms, >200 MB) | Netzwerklatenz (300 ms - 2500 ms) | **Sofort (<45 ms, ~18 MB RAM)** |
-| **Air-Gapped / Zero-Egress** | Ja | Ja | Ja (wenn Binaries lokal) | Nein (rein cloud-gebunden) | **Ja (Zero Telemetrie, 100 % lokal)** |
-| **Rechteverzicht** | Ja | Ja | Größtenteils ja | N/A (Cloud) | **RunAsInvoker (keine Root-Rechte)** |
-| **Zero-Copyleft-Isolation** | Variiert | BSD-3-Clause | Apache-2.0 | Proprietäre Bedingungen | **100 % Permissiv (MIT / PSF-2.0)** |
-| **Verbindliche Sicherheits-SLA** | Keine | Community-Standard | Microsoft Enterprise SLA | Kommerzielle SLA ($$$) | **Verbindliche 48h-Reaktions-SLA** |
+| Kriterium | web-scraper v0.1.1 |
+|---|---|
+| **Zero Dependencies (Stdlib)** | **Ja (100 % Python-Standardbibliothek)** |
+| **Nativer Fail-Closed SSRF-Schutz** | **Ja (Integrierter Vorab- & Hop-Schutz)** |
+| **Headless Markdown-Extraktion** | **Ja (Trafilatura -> BS4 -> Regex)** |
+| **Hop-by-Hop-Redirect-Validierung** | **Ja (Jeder Hop bis zum Limit geprüft)** |
+| **KI-Agenten / Tool-Calling** | **Nativ (`extract()`, Dicts, `--json`)** |
+| **Startzeit & Ressourcenbedarf** | **Sofort (<45 ms, ~18 MB RAM)** |
+| **Air-Gapped / Zero-Egress** | **Ja (Zero Telemetrie, 100 % lokal)** |
+| **Rechteverzicht** | **RunAsInvoker (keine Root-Rechte)** |
+| **Zero-Copyleft-Isolation** | **100 % Permissiv (MIT / PSF-2.0)** |
+| **Angestrebte Sicherheits-SLA** | **Angestrebte 48h-Reaktions-SLA** |
 
 ---
 
